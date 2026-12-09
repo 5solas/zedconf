@@ -327,6 +327,10 @@ def main():
         sys.exit(f"{EXE} missing: build it first (see README)")
     report(f"python implementation runs through uv ({' '.join(IMPLS['python'][1:-1]) or 'no uv'})",
            [] if UV else ["uv not found on PATH: the Python implementation ran with this interpreter instead"])
+    versions = {impl: run(impl, ["--version"], REPO, None)[1].strip() for impl in IMPLS}
+    cargo = re.search(r'^version = "([^"]+)"', (REPO / "rust" / "Cargo.toml").read_text(), re.M).group(1)
+    report(f"--version: both say clangd-gen {cargo} (rust/Cargo.toml)",
+           [] if set(versions.values()) == {f"clangd-gen {cargo}"} else [str(versions)])
     with tempfile.TemporaryDirectory() as tmp:
         ctc = Path(tmp) / "fake_tasking" / "ctc"
         shutil.copytree(FIX / "fake_tasking", ctc.parent)

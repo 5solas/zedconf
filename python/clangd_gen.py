@@ -34,6 +34,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+# Keep equal to version in rust/Cargo.toml (tools/make_release.py and tests check it).
+__version__ = "0.1.0"
+
 SKIP_DIRS = {"build", "out", "dist", "node_modules"}  # plus every name starting with "."
 TOOL_NAMES = {"cctc", "cctc.exe", "ctc", "ctc.exe"}
 BEGIN, END = "# >>> clangd-gen ", "# <<< clangd-gen "
@@ -583,6 +586,7 @@ def main():
     ap.add_argument("--scons-args", help='extra SCons arguments, e.g. "BUILD=debug"')
     ap.add_argument("--remove", action="store_true", help="forget this project")
     ap.add_argument("--list", action="store_true", help="list managed projects")
+    ap.add_argument("--version", action="version", version=f"clangd-gen {__version__}")
     opt = ap.parse_args()
 
     cfg = clangd_config_path()

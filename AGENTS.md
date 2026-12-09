@@ -10,6 +10,9 @@
   2. **대상 프로젝트 폴더에 아무 파일도 만들거나 바꾸지 않는다.** 필요한 파일은 Zed 관리 폴더(`%LOCALAPPDATA%\Zed\clangd-gen`)에.
   3. **Python 구현과 Rust 구현 둘 다** 유지. Rust는 병렬 처리로 최대한 빠르게.
   4. 문서는 다른 에이전트가 읽어도 이해할 수 있게.
+  5. **Python 구현은 uv로 동작**(`uv run --script`).
+  6. 회사 빌드 시스템은 **Python 2.x에서 도는 SCons**이고 바꿀 수 없음(그 SCons를 그대로 실행해서 명령을 얻음).
+  7. **작업이 끝나면 테스트 후 커밋하고 `origin/main`에 푸시**. 배포 요청 시 GitHub Release(아래 "배포").
 
 ## 저장소 구조
 
@@ -28,7 +31,8 @@ config/                    Zed tasks/keymap 예시, 사용자용 clangd config.y
 docs/design.md             설계: 외부 저장 방식, 데이터 형식, 병렬 처리
 docs/tasking.md            TASKING 옵션 변환표, 호환 헤더, 타깃 선택 근거
 docs/background.md         조사 내용과 출처, 처음 제안(다른 LLM)의 문제점
-install.ps1                exe/스크립트/헤더를 %LOCALAPPDATA%\Zed\clangd-gen\bin 에 복사
+install.ps1                exe/스크립트/헤더/SCons 훅을 %LOCALAPPDATA%\Zed\clangd-gen\bin 에 복사 (저장소 구조와 릴리스 zip의 평평한 구조 모두 지원)
+tools/make_release.py      릴리스 zip 생성 (uv 스크립트, 결과는 dist/ - git에 넣지 않음)
 ```
 
 ## 반드시 지킬 규칙
@@ -79,7 +83,7 @@ install.ps1                exe/스크립트/헤더를 %LOCALAPPDATA%\Zed\clangd-
 ```powershell
 cargo +stable-x86_64-pc-windows-gnu build --release --manifest-path rust/Cargo.toml
 cargo +stable-x86_64-pc-windows-gnu test --release --manifest-path rust/Cargo.toml
-uv run tests/run_tests.py      # 기대: 46/46 passed (PATH의 scons + CLANGD_GEN_TEST_SCONS 1개일 때)
+uv run tests/run_tests.py      # 기대: 47/47 passed (PATH의 scons + uvx SCons 3.1.2일 때)
 CLANGD_GEN_TEST_PYTHON=3.8 uv run tests/run_tests.py   # 지원하는 가장 낮은 Python으로
 uv run tests/bench.py          # 선택
 ```
@@ -91,6 +95,27 @@ uv run tests/bench.py          # 선택
 - `run_tests.py` B 단계는 **실제** `%LOCALAPPDATA%\clangd\config.yaml`을 잠시 덮어쓰고 `finally`에서 복원합니다(clangd에 사용자 설정 경로를 바꾸는 옵션이 없음). 테스트를 강제 종료하면 복원되지 않을 수 있으니 확인하세요.
 - `clangd --check` 출력의 `E[...] tweak: ... FAIL`은 clangd가 자기 리팩터링 기능을 점검한 결과이지 코드 진단이 아닙니다. 진단은 `E[시각] [코드] 메시지` 형식만 셉니다.
 
+## 배포 (GitHub Release)
+
+버전은 `rust/Cargo.toml`의 `version`과 `python/clangd_gen.py`의 `__version__` 두 곳에 있고 **항상 같아야 합니다**
+(`--version` 출력, 테스트와 `tools/make_release.py`가 확인).
+
+```powershell
+# 1. 버전 올리기(필요하면 두 곳 모두), 테스트
+uv run tests/run_tests.py
+# 2. zip 만들기: dist/clangd-gen-v<버전>-windows-x64.zip, dist/SHA256SUMS.txt
+uv run tools/make_release.py
+# 3. 커밋·푸시 후 태그와 릴리스
+git tag v<버전>; git push origin v<버전>
+gh release create v<버전> dist/clangd-gen-v<버전>-windows-x64.zip dist/SHA256SUMS.txt --title "clangd-gen v<버전>" --notes-file <노트>
+```
+
+zip은 평평한 구조(`clangd-gen.exe`, `clangd_gen.py`, `tasking_clangd.h`, `scons_site_init.py`, `install.ps1`, 문서, `config/`)입니다.
+`install.ps1`은 자기 옆의 파일을 먼저 찾고, 없으면 저장소 경로(`rust/target/release`, `python/`, `shared/`)를 찾습니다.
+릴리스 exe는 `--remap-path-prefix`로 빌드합니다. 그렇지 않으면 패닉 위치 정보에 툴체인 경로(사용자 홈 폴더 아래)가 들어가 공개 배포물에
+사용자 이름이 남습니다. `make_release.py`가 홈·툴체인·저장소 경로가 exe에 남아 있으면 중단합니다. 개발용 `cargo build`에는 적용하지 않습니다.
+이 PC에서 git push는 SSH 호스트 키 문제로 실패하므로 `git -c credential.helper= -c credential.helper='!gh auth git-credential' push`를 씁니다.
+
 ## 검증 상태
 
 이 PC(Windows 11, Scoop LLVM/clangd 23.1.6, MinGW gcc 16.2, Visual Studio 없음, TASKING 없음)에서 **확인함**:
@@ -101,6 +126,7 @@ uv run tests/bench.py          # 선택
 - 가짜 TASKING 폴더 + GNU `make -B -n` / `cctc -v` 형식 로그로 TASKING 문법 샘플 코드의 진단 0개.
 - 타입 크기(int/long/포인터 4바이트, char signed), `__GNUC__` 미정의, `__STDC_HOSTED__ == 0`.
 - Rust exe가 Windows 시스템 DLL만 사용.
+- 릴리스 zip을 풀어 `install.ps1` 실행(Windows PowerShell 5.1, PowerShell 7) → 설치된 exe `--version` 정상.
 - Python 구현을 `uv run -q --script`로 실행(uv 0.13.9, 기본 Python과 3.8 모두 46/46). 프로젝트 폴더에 `.venv`/`uv.lock` 생성 없음.
 - SCons dry run 훅: Python 2.7.18 + SCons 2.5.1/3.1.2(podman, Linux), Python 3.8 + SCons 3.1.2, SCons 4.11(Windows). `CCCOMSTR`·`TEMPFILE`·프로젝트 `site_scons/site_tools` tool을 쓰는 픽스처에서 모든 명령과 플래그가 나오고, 빌드 전/후 모두 프로젝트 폴더 무변경(`.sconsign.dblite`, `__pycache__` 포함).
 

@@ -36,4 +36,11 @@
 ## 이 PC 환경 (검증 기준)
 
 Windows 11, Scoop LLVM 23.1.6(clangd 포함, 기본 타깃 MSVC), Scoop MinGW gcc 16.2, Visual Studio 없음,
-Rust 1.99(기본 툴체인 MSVC는 링커가 없어 실패, `stable-x86_64-pc-windows-gnu` 사용), Python 3, CMake. TASKING 없음.
+Rust 1.99(기본 툴체인 MSVC는 링커가 없어 실패, `stable-x86_64-pc-windows-gnu` 사용), Python 3, uv 0.13.9, CMake,
+SCons 4.11(PATH)과 uvx로 받는 SCons 3.1.2(Python 3.8), Podman(Python 2.7 컨테이너로 SCons 2.5.1/3.1.2 확인). TASKING 없음, Python 2 없음.
+
+## 이후 바뀐 요구사항
+
+- 회사 빌드 시스템은 Python 2.x에서 도는 SCons(변경 불가) → SCons dry run + `--site-dir` 훅(docs/design.md 6절).
+- Python 구현은 uv로 실행 → PEP 723 스크립트(`uv run --script`).
+- 배포: GitHub Release의 zip(빌드 없이 설치) → README "릴리스에서 설치", AGENTS.md "배포".

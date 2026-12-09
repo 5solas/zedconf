@@ -30,7 +30,23 @@ clangd(Zed가 실행) → 전역 config.yaml을 읽고 외부 DB 사용 → 인�
 
 ## 설치 (Windows)
 
-필요한 것: Zed, clangd(Zed가 자동 설치하거나 PATH의 LLVM), 그리고 Rust 빌드 결과(exe) 또는 [uv](https://docs.astral.sh/uv/)(Python 버전 실행용) 중 하나.
+필요한 것: Zed, clangd(Zed가 자동 설치하거나 PATH의 LLVM). Python 버전을 쓰려면 [uv](https://docs.astral.sh/uv/)도 필요합니다.
+
+### 릴리스에서 설치 (권장, 빌드 필요 없음)
+
+1. [Releases](https://github.com/5solas/zedconf/releases)에서 `clangd-gen-v<버전>-windows-x64.zip`과 `SHA256SUMS.txt`를 받습니다.
+   사내망 PC라면 다른 PC에서 받아 옮겨도 됩니다(exe는 Windows 기본 DLL만 씀).
+2. (선택) 무결성 확인: `Get-FileHash .\clangd-gen-v<버전>-windows-x64.zip -Algorithm SHA256`의 값이 `SHA256SUMS.txt`와 같은지 봅니다.
+3. 압축을 풀고 그 폴더에서 실행합니다. 인터넷에서 받은 스크립트는 실행이 막힐 수 있어서 `-ExecutionPolicy Bypass`를 붙입니다.
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+   ```
+   `%LOCALAPPDATA%\Zed\clangd-gen\bin\`에 exe, Python 스크립트, 호환 헤더, SCons 훅을 복사하고 붙여 넣을 Zed task를 출력합니다.
+   Windows PowerShell 5.1과 PowerShell 7 모두에서 동작합니다.
+4. 아래 "소스에서 설치"의 3~5단계(Zed task, 단축키, 선택 설정)를 따릅니다.
+5. 설치된 버전 확인: `%LOCALAPPDATA%\Zed\clangd-gen\bin\clangd-gen.exe --version`.
+
+### 소스에서 설치
 
 1. **Rust 버전 빌드** (이 PC는 Visual Studio가 없어 MSVC 툴체인으로는 링크가 안 됩니다. GNU 툴체인 사용):
    ```powershell
@@ -72,6 +88,7 @@ clangd-gen [ROOT] [--log BUILD_LOG] [--ctc TASKING_CTC_DIR] [--std STD]
            [--scons SCONS_COMMAND] [--scons-args ARGS]
 clangd-gen [ROOT] --remove      # 이 프로젝트의 블록과 데이터 폴더 삭제
 clangd-gen --list               # 관리 중인 프로젝트 목록
+clangd-gen --version            # 버전 (두 구현이 같은 값)
 uv run --script python/clangd_gen.py ...   # Python 버전, 인자 동일 (uv가 Python 3.8 이상을 골라 실행)
 ```
 
@@ -135,7 +152,7 @@ uv 자체 시작 비용은 약 60ms):
 | 폴더 스캔: 파일 40,000개 / 폴더 2,000개 | 2.49초 | 0.083초 | 30배 |
 | 빌드 로그: 컴파일 명령 20,000줄 (`-f` 옵션 파일 사용) | 7.16초 | 0.63초 | 11배 |
 
-실제 TASKING 프로젝트에서는 `amk -n` 자체가 가장 오래 걸리고, Rust 버전은 그동안 폴더 탐색을 동시에 진행합니다.
+실제 프로젝트에서는 빌드 시스템의 dry run(`scons -n`, `amk -n`) 자체가 가장 오래 걸리고, Rust 버전은 그동안 폴더 탐색을 동시에 진행합니다.
 
 ## 알려진 한계 (자세한 것은 AGENTS.md "검증 상태")
 

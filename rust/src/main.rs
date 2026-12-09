@@ -925,7 +925,8 @@ struct Opts {
     list: bool,
 }
 
-const USAGE: &str = "usage: clangd-gen [ROOT] [--log BUILD_LOG] [--ctc TASKING_CTC_DIR] [--std STD]\n                  [--scons SCONS_COMMAND] [--scons-args ARGS]\n       clangd-gen [ROOT] --remove\n       clangd-gen --list";
+const USAGE: &str = "usage: clangd-gen [ROOT] [--log BUILD_LOG] [--ctc TASKING_CTC_DIR] [--std STD]\n                  [--scons SCONS_COMMAND] [--scons-args ARGS]\n       clangd-gen [ROOT] --remove\n       clangd-gen --list
+       clangd-gen --version";
 
 fn parse_args() -> Opts {
     let mut o = Opts::default();
@@ -952,6 +953,9 @@ fn parse_args() -> Opts {
             o.remove = true;
         } else if a == "--list" {
             o.list = true;
+        } else if a == "--version" {
+            println!("clangd-gen {}", env!("CARGO_PKG_VERSION"));
+            process::exit(0);
         } else if a == "-h" || a == "--help" {
             println!("{USAGE}");
             process::exit(0);

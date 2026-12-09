@@ -3,9 +3,10 @@
   Copies clangd-gen to the Zed data folder and prints the Zed task to add.
 
 .DESCRIPTION
-  Copies rust/target/release/clangd-gen.exe (build it first, see README),
-  python/clangd_gen.py, shared/tasking_clangd.h and shared/scons_site_init.py to
-  %LOCALAPPDATA%\Zed\clangd-gen\bin (or -Dest).
+  Copies clangd-gen.exe, clangd_gen.py, tasking_clangd.h and scons_site_init.py to
+  %LOCALAPPDATA%\Zed\clangd-gen\bin (or -Dest). Run it from an unpacked release zip
+  (files next to this script) or from a clone of the repository (rust/target/release,
+  python/, shared/; build the exe first, see README).
   It does not edit any Zed or clangd settings: it prints the tasks.json block
   for you to paste with "zed: open tasks".
 
@@ -17,18 +18,31 @@ param(
   [string]$Dest = (Join-Path $env:LOCALAPPDATA 'Zed\clangd-gen\bin')
 )
 $ErrorActionPreference = 'Stop'
-$repo = $PSScriptRoot
-$exe = Join-Path $repo 'rust\target\release\clangd-gen.exe'
+$here = $PSScriptRoot
+
+# Works from a clone of the repository and from an unpacked release zip (all files next to this script).
+function Find-Part([string]$name, [string]$inRepo) {
+  $flat = Join-Path $here $name
+  if (Test-Path $flat) { return $flat }
+  $repoPath = Join-Path $here $inRepo
+  if (Test-Path $repoPath) { return $repoPath }
+  return $null
+}
 
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null
-if (Test-Path $exe) {
+$exe = Find-Part 'clangd-gen.exe' 'rust\target\release\clangd-gen.exe'
+if ($exe) {
   Copy-Item $exe $Dest -Force
 } else {
   Write-Warning "clangd-gen.exe not built yet; only the Python version (run with uv) is installed. Build: cd rust; cargo +stable-x86_64-pc-windows-gnu build --release"
 }
-Copy-Item (Join-Path $repo 'python\clangd_gen.py') $Dest -Force
-Copy-Item (Join-Path $repo 'shared\tasking_clangd.h') $Dest -Force
-Copy-Item (Join-Path $repo 'shared\scons_site_init.py') $Dest -Force
+foreach ($part in @(@('clangd_gen.py', 'python\clangd_gen.py'),
+                    @('tasking_clangd.h', 'shared\tasking_clangd.h'),
+                    @('scons_site_init.py', 'shared\scons_site_init.py'))) {
+  $src = Find-Part $part[0] $part[1]
+  if (-not $src) { throw "missing $($part[0]) next to install.ps1 (or $($part[1]) in the repository)" }
+  Copy-Item $src $Dest -Force
+}
 
 $bin = ($Dest -replace '\\', '/')
 Write-Host "Installed to $Dest"
