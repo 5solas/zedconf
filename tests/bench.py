@@ -1,7 +1,12 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.8"
+# dependencies = []
+# ///
 """Speed comparison of the two implementations on a generated project.
+The Python implementation runs through `uv run --script`, as in run_tests.py.
 
-usage: python tests/bench.py [DIRS] [FILES_PER_DIR] [LOG_LINES]
+usage: uv run tests/bench.py [DIRS] [FILES_PER_DIR] [LOG_LINES]
        defaults: 2000 dirs x 20 files (40,000 files), 20,000 compile lines
 
 Scenario "scan": a big tree without build system (folder walk + JSON).

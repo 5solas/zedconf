@@ -1,10 +1,18 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.8"
+# dependencies = []
+# ///
 """clangd-gen (Python implementation): sets up clangd for a C project without
 writing anything into the project folder.
 
-usage: python clangd_gen.py [ROOT] [--log BUILD_LOG] [--ctc TASKING_CTC_DIR] [--std STD]
-       python clangd_gen.py [ROOT] --remove
-       python clangd_gen.py --list
+Run it with uv (standard library only; uv picks a Python >= 3.8 and never
+creates a .venv or uv.lock in the current folder for a --script run):
+       uv run --script clangd_gen.py [ROOT] [--log BUILD_LOG] [--ctc TASKING_CTC_DIR] [--std STD]
+                                     [--scons SCONS_COMMAND] [--scons-args ARGS]
+       uv run --script clangd_gen.py [ROOT] --remove
+       uv run --script clangd_gen.py --list
+Plain `python clangd_gen.py ...` (Python >= 3.8) works too.
 
 Outputs, all outside ROOT:
   <data>/projects/<id>/compile_commands.json   the compile database

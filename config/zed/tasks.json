@@ -20,10 +20,11 @@
     "reveal": "always"
   },
   {
-    // Same as the first task, with the Python implementation (needs python on PATH).
-    "label": "clangd-gen (python): set up this project",
-    "command": "python",
-    "args": ["C:/Users/<USER>/AppData/Local/Zed/clangd-gen/bin/clangd_gen.py", "$ZED_WORKTREE_ROOT"],
+    // Same as the first task, with the Python implementation run by uv (needs uv on PATH;
+    // uv picks a Python >= 3.8 and creates nothing in the project folder).
+    "label": "clangd-gen (python, uv): set up this project",
+    "command": "uv",
+    "args": ["run", "-q", "--script", "C:/Users/<USER>/AppData/Local/Zed/clangd-gen/bin/clangd_gen.py", "$ZED_WORKTREE_ROOT"],
     "reveal": "no_focus",
     "hide": "on_success"
   }

@@ -1,7 +1,17 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.8"
+# dependencies = []
+# ///
 """End-to-end tests for both implementations of clangd-gen.
 
-usage: python tests/run_tests.py            (build the Rust binary first, see README)
+usage: uv run tests/run_tests.py            (build the Rust binary first, see README)
+
+The Python implementation runs the way users run it: `uv run -q --script python/clangd_gen.py`.
+Environment:
+  CLANGD_GEN_TEST_PYTHON  Python version for uv, e.g. 3.8 (the oldest supported)
+  CLANGD_GEN_TEST_SCONS   extra SCons commands to test, ';'-separated; default with uv:
+                          "uvx --python 3.8 --from scons==3.1.2 scons" (empty: none)
 
 Part A - parity and "project untouched", with CLANGD_GEN_HOME / CLANGD_GEN_CONFIG
          pointing into a temp folder:
@@ -18,6 +28,7 @@ Part B - clangd really uses the result (needs clangd on PATH):
 """
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -27,8 +38,11 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 FIX = REPO / "tests" / "fixtures"
 EXE = REPO / "rust" / "target" / "release" / ("clangd-gen.exe" if os.name == "nt" else "clangd-gen")
+UV = shutil.which("uv")
+PY_VERSION = os.environ.get("CLANGD_GEN_TEST_PYTHON")
 IMPLS = {
-    "python": [sys.executable, str(REPO / "python" / "clangd_gen.py")],
+    "python": ([UV, "run", "-q", *(["--python", PY_VERSION] if PY_VERSION else []), "--script"] if UV else [sys.executable])
+    + [str(REPO / "python" / "clangd_gen.py")],
     "rust": [str(EXE)],
 }
 DIAG = re.compile(r"^E\[[^\]]+\] \[([^\]]+)\] (.*)$", re.M)
@@ -72,21 +86,29 @@ def outputs(home, cfg):
     return {k: v.replace(h, b"<HOME>") for k, v in files.items()}
 
 
+UVX_SCONS = "uvx --python 3.8 --from scons==3.1.2 scons"  # 3.1.2: last SCons that also runs on Python 2.7
+
+
 def scons_programs():
-    """SCons commands to test: `scons` on PATH and every entry of
-    CLANGD_GEN_TEST_SCONS (';'-separated), e.g. an SCons 3.1.2 (last Python 2 release) venv."""
-    progs = []
-    if shutil.which("scons"):
-        progs.append("scons")
-    progs += [p for p in os.environ.get("CLANGD_GEN_TEST_SCONS", "").split(";") if p]
-    return progs
+    """SCons commands to test (strings, as given to --scons): `scons` on PATH, then the entries of
+    CLANGD_GEN_TEST_SCONS (';'-separated). When that variable is not set and uv is on PATH, SCons 3.1.2
+    on Python 3.8 through uvx (downloaded once into the uv cache)."""
+    progs = ["scons"] if shutil.which("scons") else []
+    extra = os.environ.get("CLANGD_GEN_TEST_SCONS")
+    if extra is None:
+        extra = UVX_SCONS if UV else ""
+    return progs + [p.strip() for p in extra.split(";") if p.strip()]
+
+
+def scons_argv(prog, *args):
+    argv = shlex.split(prog.replace("\\", "/"))
+    return [shutil.which(argv[0]) or argv[0], *argv[1:], *args]
 
 
 def scons_label(prog):
-    r = subprocess.run(f'"{prog}" --version' if WINDOWS else [prog, "--version"], shell=WINDOWS,
-                       capture_output=True, text=True, errors="replace")
+    r = subprocess.run(scons_argv(prog, "--version"), capture_output=True, text=True, errors="replace")
     m = re.search(r"(?:SCons|engine): v?([0-9][0-9.]*[0-9])", r.stdout)
-    return "SCons " + (m.group(1).rstrip(".") if m else "?")
+    return "SCons " + (m.group(1) if m else "?") + (" via uvx" if prog.startswith("uvx ") else "")
 
 
 def build_fake_cctc(ctc):
@@ -103,8 +125,7 @@ def prepare_scons(tmp, ctc, prog, built):
     """The SCons fixture, built for real first when the fake cctc exists."""
     root = prepare("scons_tasking", tmp, ctc)
     if built:
-        cmd = f'"{prog}" -Q' if WINDOWS else [prog, "-Q"]
-        r = subprocess.run(cmd, shell=WINDOWS, cwd=root, capture_output=True, text=True, errors="replace")
+        r = subprocess.run(scons_argv(prog, "-Q"), cwd=root, capture_output=True, text=True, errors="replace")
         if r.returncode != 0 or not (root / "build").exists():
             raise RuntimeError("real SCons build of the fixture failed:\n" + r.stdout + r.stderr)
     return root
@@ -304,6 +325,8 @@ def part_b(tmp, ctc):
 def main():
     if not EXE.exists():
         sys.exit(f"{EXE} missing: build it first (see README)")
+    report(f"python implementation runs through uv ({' '.join(IMPLS['python'][1:-1]) or 'no uv'})",
+           [] if UV else ["uv not found on PATH: the Python implementation ran with this interpreter instead"])
     with tempfile.TemporaryDirectory() as tmp:
         ctc = Path(tmp) / "fake_tasking" / "ctc"
         shutil.copytree(FIX / "fake_tasking", ctc.parent)

@@ -8,7 +8,7 @@ Zed 에디터에서 VS Code IntelliSense처럼 C 코드의 정의 이동(F12), �
   저장되고, clangd 전역 설정에 "이 폴더는 저 DB를 써라"는 블록만 추가됩니다. clangd 인덱스 캐시도 그쪽에 생깁니다.
 - **TASKING 컴파일러(TriCore/AURIX)** 프로젝트를 이해합니다. `cctc` 빌드 명령을 clang 옵션으로 바꾸고,
   `__interrupt()`, `__far`, `__mfcr()` 같은 TASKING 전용 문법은 호환 헤더로 clangd에 알려 줍니다.
-- **구현이 두 가지**입니다. Rust(`rust/`, 병렬 처리·단일 exe)와 Python(`python/`, 설치 없이 실행).
+- **구현이 두 가지**입니다. Rust(`rust/`, 병렬 처리·단일 exe)와 Python(`python/`, **uv로 실행**: `uv run --script`, 표준 라이브러리만 사용).
   둘은 바이트 단위로 같은 결과를 냅니다(테스트로 확인).
 
 > 처음 보는 사람/에이전트는 [AGENTS.md](AGENTS.md)부터 읽으세요. 설계는 [docs/design.md](docs/design.md),
@@ -30,7 +30,7 @@ clangd(Zed가 실행) → 전역 config.yaml을 읽고 외부 DB 사용 → 인�
 
 ## 설치 (Windows)
 
-필요한 것: Zed, clangd(Zed가 자동 설치하거나 PATH의 LLVM), 그리고 Rust 또는 Python 중 하나.
+필요한 것: Zed, clangd(Zed가 자동 설치하거나 PATH의 LLVM), 그리고 Rust 빌드 결과(exe) 또는 [uv](https://docs.astral.sh/uv/)(Python 버전 실행용) 중 하나.
 
 1. **Rust 버전 빌드** (이 PC는 Visual Studio가 없어 MSVC 툴체인으로는 링크가 안 됩니다. GNU 툴체인 사용):
    ```powershell
@@ -53,6 +53,18 @@ clangd(Zed가 실행) → 전역 config.yaml을 읽고 외부 DB 사용 → 인�
 - 처음 한 번은 명령 팔레트에서 `editor: restart language server`를 실행하면 바로 반영됩니다.
 - 빌드 구성이 바뀌면(파일/폴더 추가, include 경로 변경) 다시 실행하세요. 바뀐 것이 없으면 아무 파일도 다시 쓰지 않습니다.
 
+### Python 버전은 uv로 실행
+
+`python/clangd_gen.py`는 PEP 723 인라인 메타데이터(`requires-python = ">=3.8"`, 의존성 없음)를 가진 uv 스크립트입니다.
+
+- `uv run --script <경로>/clangd_gen.py <루트>`: uv가 조건에 맞는 Python을 찾아(없으면 내려받아) 바로 실행합니다.
+  의존성이 없어서 가상 환경을 따로 만들지 않습니다.
+- **프로젝트 폴더에 `.venv`나 `uv.lock`을 만들지 않습니다.** `--script` 실행은 현재 폴더의 프로젝트를 찾지 않습니다.
+  테스트가 프로젝트 폴더를 작업 폴더로 두고 실행해서 이를 확인합니다.
+- Zed task는 `"command": "uv", "args": ["run", "-q", "--script", ".../clangd_gen.py", "$ZED_WORKTREE_ROOT"]` 형태입니다
+  ([config/zed/tasks.json](config/zed/tasks.json), `install.ps1` 출력). exe를 빌드하지 않았으면 `install.ps1`이 이 형태를 기본으로 출력합니다.
+- `python clangd_gen.py ...`(3.8 이상)로 직접 실행해도 동작은 같습니다.
+
 명령줄:
 
 ```text
@@ -60,7 +72,7 @@ clangd-gen [ROOT] [--log BUILD_LOG] [--ctc TASKING_CTC_DIR] [--std STD]
            [--scons SCONS_COMMAND] [--scons-args ARGS]
 clangd-gen [ROOT] --remove      # 이 프로젝트의 블록과 데이터 폴더 삭제
 clangd-gen --list               # 관리 중인 프로젝트 목록
-python python/clangd_gen.py ... # Python 버전, 인자 동일
+uv run --script python/clangd_gen.py ...   # Python 버전, 인자 동일 (uv가 Python 3.8 이상을 골라 실행)
 ```
 
 | 상황 | 하는 일 |
@@ -86,7 +98,9 @@ clangd-gen <루트> --scons "C:/Python27/python.exe C:/Python27/Scripts/scons.py
 ```
 
 - SCons 명령: `--scons` → 환경 변수 `CLANGD_GEN_SCONS` → PATH의 `scons`. 빌드 변수·타깃은 `--scons-args`.
-- clangd-gen 자체는 Python 3(또는 Rust exe)이고, SCons는 그 SCons의 Python(2.7이어도 됨)으로 따로 실행됩니다.
+- clangd-gen 자체는 uv가 실행하는 Python 3.8+(또는 Rust exe)이고, SCons는 그 SCons의 Python(2.7이어도 됨)으로 따로 실행됩니다.
+  uv는 Python 2를 관리하지 않으므로, Python 2.7 SCons는 지금처럼 설치된 것을 `--scons`로 가리킵니다.
+  SCons 3.1.2를 Python 3에서 쓰는 경우라면 `--scons "uvx --python 3.8 --from scons==3.1.2 scons"`처럼 uv로 실행할 수도 있습니다.
 - `--site-dir`로 끼워 넣는 훅 `shared/scons_site_init.py`(Python 2.7/3 겸용)가 하는 일:
   - 모든 대상을 out-of-date로 취급합니다. 이미 빌드된 프로젝트에서도 모든 명령이 나옵니다.
   - `CCCOMSTR = "Compiling $SOURCE"` 같은 짧은 표시 대신 실제 명령줄을 출력합니다.
@@ -106,19 +120,20 @@ clangd-gen <루트> --scons "C:/Python27/python.exe C:/Python27/Scripts/scons.py
 
 ```powershell
 cargo +stable-x86_64-pc-windows-gnu test --release --manifest-path rust/Cargo.toml   # 단위 테스트
-python tests/run_tests.py    # 두 구현의 결과 동일성, 프로젝트 폴더 무변경, clangd 진단 0개
-python tests/bench.py        # 속도 비교
+uv run tests/run_tests.py    # 두 구현의 결과 동일성, 프로젝트 폴더 무변경, clangd 진단 0개
+uv run tests/bench.py        # 속도 비교
 ```
 
 `run_tests.py`의 B 단계는 clangd가 실제 전역 설정만 읽기 때문에 `%LOCALAPPDATA%\clangd\config.yaml`을
 잠시 바꿨다가 **끝나면(실패해도) 원래 내용으로 되돌립니다.**
 
-벤치마크 (Windows 11, 16 CPU, 파일 캐시가 데워진 상태, 3회 중 최고):
+벤치마크 (Windows 11, 16 CPU, 파일 캐시가 데워진 상태, 3회 중 최고, Python은 `uv run --script`로 실행(uv가 고른 3.14),
+uv 자체 시작 비용은 약 60ms):
 
 | 시나리오 | Python | Rust | 배율 |
 |---|---|---|---|
-| 폴더 스캔: 파일 40,000개 / 폴더 2,000개 | 1.73초 | 0.083초 | 21배 |
-| 빌드 로그: 컴파일 명령 20,000줄 (`-f` 옵션 파일 사용) | 4.80초 | 0.71초 | 6.7배 |
+| 폴더 스캔: 파일 40,000개 / 폴더 2,000개 | 2.49초 | 0.083초 | 30배 |
+| 빌드 로그: 컴파일 명령 20,000줄 (`-f` 옵션 파일 사용) | 7.16초 | 0.63초 | 11배 |
 
 실제 TASKING 프로젝트에서는 `amk -n` 자체가 가장 오래 걸리고, Rust 버전은 그동안 폴더 탐색을 동시에 진행합니다.
 

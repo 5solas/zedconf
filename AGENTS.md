@@ -14,7 +14,7 @@
 ## 저장소 구조
 
 ```
-python/clangd_gen.py       Python 구현 (표준 라이브러리만)
+python/clangd_gen.py       Python 구현 (표준 라이브러리만, PEP 723 uv 스크립트: `uv run --script`)
 rust/src/main.rs           Rust 구현 (표준 라이브러리만, 외부 crate 없음 - 사내망 오프라인 빌드 고려)
 rust/Cargo.toml            release 프로필: lto=fat, codegen-units=1, panic=abort, strip
 rust/.cargo/config.toml    windows-gnu 타깃에서 C 런타임 정적 링크
@@ -33,7 +33,7 @@ install.ps1                exe/스크립트/헤더를 %LOCALAPPDATA%\Zed\clangd-
 
 ## 반드시 지킬 규칙
 
-1. **두 구현은 바이트 단위로 같은 파일을 써야 합니다.** 한쪽을 고치면 다른 쪽도 같이 고치고 `python tests/run_tests.py`를 돌리세요.
+1. **두 구현은 바이트 단위로 같은 파일을 써야 합니다.** 한쪽을 고치면 다른 쪽도 같이 고치고 `uv run tests/run_tests.py`를 돌리세요.
    같은 결과를 위해 맞춰 둔 세부 사항(바꿀 때 양쪽 모두):
    - 경로: `norm()` — 절대경로, `/` 구분자, `.`/`..` 문자 단위 정리, 심볼릭 링크 해석 안 함, 드라이브 문자(`C:`) 유지.
    - 대소문자 변환은 ASCII만(`alower`/`to_ascii_lowercase`). Windows에서 프로젝트 ID 해시는 소문자 경로 기준.
@@ -46,6 +46,7 @@ install.ps1                exe/스크립트/헤더를 %LOCALAPPDATA%\Zed\clangd-
 2. **프로젝트 폴더에 쓰지 않습니다.** CMake도 `-B <데이터 폴더>/projects/<id>/cmake-build`로 외부에 configure합니다. 테스트가 실행 전후 파일 목록·크기·mtime을 비교합니다.
 3. **사용자의 clangd 설정은 관리 블록 바깥을 바이트 그대로 유지**합니다. 관리 블록은 항상 파일 끝에 둡니다(앞쪽 사용자 설정보다 나중에 적용되어야 TASKING `--target`이 MinGW 타깃을 이김).
 4. 외부 crate를 추가하지 마세요(오프라인 빌드). 병렬화는 `std::thread::scope`로.
+   Python 구현도 표준 라이브러리만 씁니다. **uv로 실행합니다**(사용자 요구): 파일 맨 앞 PEP 723 블록(`requires-python = ">=3.8"`, `dependencies = []`)을 유지하고, Zed task·테스트·문서에서 Python 버전은 `uv run -q --script python/clangd_gen.py`로 실행합니다. 3.8에서 안 되는 문법(`match`, `X | Y` 타입, `str.removeprefix` 등)은 쓰지 마세요(`uvx vermin` 으로 확인 가능, 현재 최소 3.7).
 5. `shared/scons_site_init.py`는 **Python 2.7 문법**을 유지합니다(f-string, 타입 힌트, `nonlocal` 금지). 사용자의 빌드는 Python 2.x SCons이고 바꿀 수 없습니다. 훅은 SCons 내부 API(`BuildTask`, `CommandAction.strfunction`, `Action._null`, `TempFileMunge`, `SConsign.File`, `_load_all_site_scons_dirs`)에 기대므로, 고치면 SCons 2.5.1/3.1.2 + Python 2.7에서도 확인하세요(아래 "검증 방법").
 
 ## 데이터 형식 (자세한 것은 docs/design.md)
@@ -78,13 +79,15 @@ install.ps1                exe/스크립트/헤더를 %LOCALAPPDATA%\Zed\clangd-
 ```powershell
 cargo +stable-x86_64-pc-windows-gnu build --release --manifest-path rust/Cargo.toml
 cargo +stable-x86_64-pc-windows-gnu test --release --manifest-path rust/Cargo.toml
-python tests/run_tests.py      # 기대: 45/45 passed (PATH의 scons + CLANGD_GEN_TEST_SCONS 1개일 때)
-python tests/bench.py          # 선택
+uv run tests/run_tests.py      # 기대: 46/46 passed (PATH의 scons + CLANGD_GEN_TEST_SCONS 1개일 때)
+CLANGD_GEN_TEST_PYTHON=3.8 uv run tests/run_tests.py   # 지원하는 가장 낮은 Python으로
+uv run tests/bench.py          # 선택
 ```
 
 - 이 PC의 기본 Rust 툴체인은 MSVC인데 Visual Studio 링커가 없어 빌드가 실패합니다. **`+stable-x86_64-pc-windows-gnu`를 붙이세요.**
-- SCons 테스트는 PATH의 `scons`와 `CLANGD_GEN_TEST_SCONS`(`;` 구분, 예: SCons 3.1.2 venv의 `scons.bat`)의 각 SCons로 돕니다. 둘 다 없으면 건너뜁니다. gcc가 있으면 가짜 cctc(`tests/fixtures/fake_tasking/src/fake_cctc.c`)로 픽스처를 실제 빌드한 뒤에도 시험합니다.
+- SCons 테스트는 PATH의 `scons`와 `CLANGD_GEN_TEST_SCONS`(`;` 구분, 여러 단어 명령 가능)의 각 SCons로 돕니다. `CLANGD_GEN_TEST_SCONS`가 없고 uv가 있으면 기본값은 `uvx --python 3.8 --from scons==3.1.2 scons`입니다(처음 한 번 내려받음, 빈 문자열이면 사용 안 함). 하나도 없으면 건너뜁니다. gcc가 있으면 가짜 cctc(`tests/fixtures/fake_tasking/src/fake_cctc.c`)로 픽스처를 실제 빌드한 뒤에도 시험합니다.
 - Python 2.7 확인(자동 테스트에 없음, 수동): `podman run --rm -v <폴더>:/w python:2.7-slim sh -c "pip install scons==3.1.2 && cd /w/proj && PYTHONDONTWRITEBYTECODE=1 CLANGD_GEN_SCONSIGN=/tmp/s scons -n -Q --site-dir=/w/hook"` (`/w/hook/site_init.py` = 훅, `/w/proj` = `tests/fixtures/scons_tasking` 복사본). 실행 전후 파일 목록도 비교하세요.
+- `run_tests.py`는 Python 구현을 `uv run -q --script`로, 프로젝트 폴더를 작업 폴더로 두고 실행합니다(uv가 `.venv`/`uv.lock`을 만들면 "project unchanged" 검사가 실패). uv가 없으면 `python implementation runs through uv` 항목이 실패하고 나머지는 현재 인터프리터로 돕니다. `CLANGD_GEN_TEST_PYTHON=3.8`이면 uv에 `--python 3.8`을 넘깁니다.
 - `run_tests.py` B 단계는 **실제** `%LOCALAPPDATA%\clangd\config.yaml`을 잠시 덮어쓰고 `finally`에서 복원합니다(clangd에 사용자 설정 경로를 바꾸는 옵션이 없음). 테스트를 강제 종료하면 복원되지 않을 수 있으니 확인하세요.
 - `clangd --check` 출력의 `E[...] tweak: ... FAIL`은 clangd가 자기 리팩터링 기능을 점검한 결과이지 코드 진단이 아닙니다. 진단은 `E[시각] [코드] 메시지` 형식만 셉니다.
 
@@ -98,6 +101,7 @@ python tests/bench.py          # 선택
 - 가짜 TASKING 폴더 + GNU `make -B -n` / `cctc -v` 형식 로그로 TASKING 문법 샘플 코드의 진단 0개.
 - 타입 크기(int/long/포인터 4바이트, char signed), `__GNUC__` 미정의, `__STDC_HOSTED__ == 0`.
 - Rust exe가 Windows 시스템 DLL만 사용.
+- Python 구현을 `uv run -q --script`로 실행(uv 0.13.9, 기본 Python과 3.8 모두 46/46). 프로젝트 폴더에 `.venv`/`uv.lock` 생성 없음.
 - SCons dry run 훅: Python 2.7.18 + SCons 2.5.1/3.1.2(podman, Linux), Python 3.8 + SCons 3.1.2, SCons 4.11(Windows). `CCCOMSTR`·`TEMPFILE`·프로젝트 `site_scons/site_tools` tool을 쓰는 픽스처에서 모든 명령과 플래그가 나오고, 빌드 전/후 모두 프로젝트 폴더 무변경(`.sconsign.dblite`, `__pycache__` 포함).
 
 **확인하지 못함** (회사 PC에서 확인 필요):
@@ -121,6 +125,7 @@ python tests/bench.py          # 선택
 | `amk -a -n` | TASKING 가이드: `-n` dry run, `-a` 전체 재빌드 → 실제 빌드 없이 모든 컴파일 명령 출력. |
 | 기본 C 표준: TASKING `c11`, 그 외 `c17` | TASKING v6.3 가이드: `--iso` 기본값 11. |
 | SCons: `<scons> -n -Q --site-dir=<훅>` | 사용자의 빌드는 Python 2.x SCons이고 바꿀 수 없음. 프로젝트를 고치지 않고 SCons 동작을 바꾸는 공식 진입점이 `--site-dir`(SConstruct보다 먼저 `site_init.py` 실행). `-n`은 명령 실행과 `.sconsign` 저장을 하지 않음. 남는 문제(up to date, COMSTR, TEMPFILE, dblite 생성, pyc)는 훅이 해결(design.md 6절). |
+| Python 구현을 uv 스크립트로 | 사용자 요구. PEP 723 메타데이터로 `uv run --script` 한 줄 실행, Python 버전 선택·설치를 uv가 담당. 의존성이 없어 오프라인에서도 설치된 Python으로 동작. `--script`는 작업 폴더(=프로젝트)에 아무것도 만들지 않음(테스트로 확인). |
 | SCons는 별도 프로세스, 명령은 사용자 지정 | clangd-gen(Python 3/Rust)과 SCons(Python 2.7)의 Python이 다를 수 있음. `--scons` → `CLANGD_GEN_SCONS` → PATH. |
 | Rust: dry run(SCons 또는 `amk -n`)을 폴더 탐색과 동시에 시작, 결과가 나오면 탐색 취소 | 실제 프로젝트에서 가장 느린 단계가 외부 프로세스(SCons는 SConstruct를 읽는 데만 수 초 걸릴 수 있음). |
 | 외부 crate 없음 | 사내망 오프라인 빌드. 병렬 탐색은 Mutex+Condvar 작업 큐로 직접 구현. |
