@@ -1,0 +1,7 @@
+# Test fixture: a TASKING project built with SCons (works with SCons 2.x-4.x, Python 2.7/3).
+import os
+env = Environment(tools=['tasking'], ENV=os.environ)
+env.Append(CPPPATH=['include', 'src'], CPPDEFINES=['BOARD_A', ('CLOCK_HZ', '300000000')])
+objs = [env.TaskingObject('build/' + os.path.splitext(s)[0] + '.o', s)
+        for s in ['src/main.c', 'src/drv/timer.c', 'src/drv/adc.c']]
+Default(objs)

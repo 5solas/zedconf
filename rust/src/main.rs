@@ -25,6 +25,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
 const HEADER: &[u8] = include_bytes!("../../shared/tasking_clangd.h");
+const SCONS_HOOK: &[u8] = include_bytes!("../../shared/scons_site_init.py");
 const SKIP_DIRS: [&str; 4] = ["build", "out", "dist", "node_modules"];
 const TOOL_NAMES: [&str; 4] = ["cctc", "cctc.exe", "ctc", "ctc.exe"];
 const BEGIN: &str = "# >>> clangd-gen ";
@@ -161,8 +162,9 @@ fn is_file(p: &str) -> bool {
     Path::new(p).is_file()
 }
 
-fn which(name: &str) -> bool {
-    let Some(path) = env::var_os("PATH") else { return false };
+/// Full path of a program on PATH (Windows: tries PATHEXT, so `scons` finds scons.bat).
+fn which_path(name: &str) -> Option<String> {
+    let path = env::var_os("PATH")?;
     let exts: Vec<String> = if WINDOWS {
         env::var("PATHEXT")
             .unwrap_or_else(|_| ".EXE;.BAT;.CMD".into())
@@ -173,7 +175,14 @@ fn which(name: &str) -> bool {
     } else {
         vec![String::new()]
     };
-    env::split_paths(&path).any(|dir| exts.iter().any(|e| dir.join(format!("{name}{e}")).is_file()))
+    env::split_paths(&path)
+        .flat_map(|dir| exts.iter().map(move |e| dir.join(format!("{name}{e}"))))
+        .find(|p| p.is_file())
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+fn which(name: &str) -> bool {
+    which_path(name).is_some()
 }
 
 // ------------------------------------------------------------- tokenizing --
@@ -395,6 +404,54 @@ fn entries_from_text(text: &str, cwd: &str, std: &str) -> (Entries, Vec<String>)
         }
     }
     (entries, tool_dirs)
+}
+
+const SCONSTRUCT_NAMES: [&str; 6] =
+    ["SConstruct", "Sconstruct", "sconstruct", "SConstruct.py", "Sconstruct.py", "sconstruct.py"];
+
+fn has_sconstruct(root: &str) -> bool {
+    SCONSTRUCT_NAMES.iter().any(|n| is_file(&format!("{root}/{n}")))
+}
+
+/// `scons -n -Q --site-dir=<hook>`: SCons prints every compile command without
+/// running it and without writing .sconsign (see shared/scons_site_init.py).
+/// Returns (output text or None, note).
+fn run_scons(root: &str, home: &str, scons_cmd: &str, scons_args: Option<&str>) -> (Option<String>, String) {
+    let cmd = split_args(scons_cmd).unwrap_or_default();
+    let Some(first) = cmd.first() else {
+        return (None, "SCons command is empty".into());
+    };
+    let exe = if first.contains('/') || first.contains('\\') { Some(first.clone()) } else { which_path(first) };
+    let Some(exe) = exe else {
+        return (None, format!("{first} not found on PATH (use --scons or CLANGD_GEN_SCONS)"));
+    };
+    let site = format!("{home}/scons-site");
+    let hook = format!("{site}/site_init.py");
+    write_if_changed(&hook, SCONS_HOOK).unwrap_or_else(|e| fail(&format!("{hook}: {e}")));
+    let mut c = Command::new(&exe);
+    c.args(&cmd[1..]).args(["-n", "-Q", &format!("--site-dir={site}")]);
+    c.args(split_args(scons_args.unwrap_or("")).unwrap_or_default());
+    // Signature database in a temporary folder outside the project (removed below).
+    let tmp = env::temp_dir().join(format!(
+        "clangd-gen-scons-{}-{}",
+        process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+    ));
+    let _ = fs::create_dir_all(&tmp);
+    c.env("PYTHONDONTWRITEBYTECODE", "1");
+    c.env("CLANGD_GEN_SCONSIGN", format!("{}/sconsign", tmp.to_string_lossy().replace('\\', "/")));
+    let out = c.current_dir(root).stdin(Stdio::null()).output();
+    let _ = fs::remove_dir_all(&tmp);
+    match out {
+        Ok(o) => (
+            Some(format!("{}\n{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))),
+            format!(
+                "SCons dry run printed no cctc/ctc command (exit {})",
+                o.status.code().map(|c| c.to_string()).unwrap_or_else(|| "None".into())
+            ),
+        ),
+        Err(_) => (None, format!("cannot run {first}")),
+    }
 }
 
 fn run_dry_make(makefile: &str) -> (String, String) {
@@ -862,11 +919,13 @@ struct Opts {
     log: Option<String>,
     ctc: Option<String>,
     std: Option<String>,
+    scons: Option<String>,
+    scons_args: Option<String>,
     remove: bool,
     list: bool,
 }
 
-const USAGE: &str = "usage: clangd-gen [ROOT] [--log BUILD_LOG] [--ctc TASKING_CTC_DIR] [--std STD]\n       clangd-gen [ROOT] --remove\n       clangd-gen --list";
+const USAGE: &str = "usage: clangd-gen [ROOT] [--log BUILD_LOG] [--ctc TASKING_CTC_DIR] [--std STD]\n                  [--scons SCONS_COMMAND] [--scons-args ARGS]\n       clangd-gen [ROOT] --remove\n       clangd-gen --list";
 
 fn parse_args() -> Opts {
     let mut o = Opts::default();
@@ -885,6 +944,10 @@ fn parse_args() -> Opts {
             o.ctc = Some(v);
         } else if let Some(v) = take("--std") {
             o.std = Some(v);
+        } else if let Some(v) = take("--scons-args") {
+            o.scons_args = Some(v);
+        } else if let Some(v) = take("--scons") {
+            o.scons = Some(v);
         } else if a == "--remove" {
             o.remove = true;
         } else if a == "--list" {
@@ -933,6 +996,7 @@ fn main() {
     let mut tool_dirs = Vec::new();
     let mut source: Option<String> = None;
     let mut raw_cdb: Option<Vec<u8>> = None;
+    let mut notes: Vec<String> = Vec::new();
     let tasking;
     let std;
 
@@ -948,36 +1012,61 @@ fn main() {
         (entries, tool_dirs) = entries_from_text(&text, &root, &std);
         source = Some(format!("build log {log}"));
     } else {
-        // Start the dry run of the obvious makefile while the folder walk runs.
+        // Start the slow external step (SCons or make dry run) on its own thread
+        // while the folder walk runs; a successful dry run cancels the walk.
         let cancel = AtomicBool::new(false);
-        let spec_mk = probe_makefile(&root);
+        let sconstruct = has_sconstruct(&root);
+        let spec_mk = if sconstruct { None } else { probe_makefile(&root) };
         let spec_std = opt.std.clone().unwrap_or_else(|| "c11".into());
-        let (w, spec) = thread::scope(|s| {
-            let spec = spec_mk.as_ref().map(|mk| {
-                let (cancel, spec_std) = (&cancel, &spec_std);
-                s.spawn(move || {
-                    let (text, mk_dir) = run_dry_make(mk);
-                    let r = entries_from_text(&text, &mk_dir, spec_std);
-                    if !r.0.is_empty() {
-                        cancel.store(true, Ordering::Relaxed); // the walk is no longer needed
-                    }
-                    r
+        let scons_cmd = opt.scons.clone().or_else(|| env_nonempty("CLANGD_GEN_SCONS")).unwrap_or_else(|| "scons".into());
+        type SpecOut = ((Entries, Vec<String>), Option<String>);
+        let (w, spec): (WalkOut, Option<SpecOut>) = thread::scope(|s| {
+            let (cancel, spec_std, root, home) = (&cancel, &spec_std, &root, &home);
+            let (scons_cmd, scons_args) = (&scons_cmd, opt.scons_args.as_deref());
+            let found = |r: &(Entries, Vec<String>)| {
+                if !r.0.is_empty() {
+                    cancel.store(true, Ordering::Relaxed); // the walk is no longer needed
+                }
+            };
+            let spec = if sconstruct {
+                Some(s.spawn(move || {
+                    let (text, note) = run_scons(root, home, scons_cmd, scons_args);
+                    let r = text.map(|t| entries_from_text(&t, root, spec_std)).unwrap_or_default();
+                    found(&r);
+                    (r, Some(note))
+                }))
+            } else {
+                spec_mk.as_ref().map(|mk| {
+                    s.spawn(move || {
+                        let (text, mk_dir) = run_dry_make(mk);
+                        let r = entries_from_text(&text, &mk_dir, spec_std);
+                        found(&r);
+                        (r, None)
+                    })
                 })
-            });
-            let w = walk(&root, &cancel);
+            };
+            let w = walk(root, cancel);
             (w, spec.map(|h| h.join().unwrap()))
         });
-        let spec_found = spec.as_ref().is_some_and(|(e, _)| !e.is_empty());
+        let (mut spec_result, spec_note) = spec.unwrap_or_default();
+        let spec_found = !spec_result.0.is_empty();
         tasking = spec_found
             || !w.makefiles.is_empty()
             || w.lsl
             || (is_file(&format!("{root}/.cproject"))
                 && read_lossy(&format!("{root}/.cproject")).map(|t| t.to_ascii_lowercase().contains("tasking")).unwrap_or(false));
         std = opt.std.clone().unwrap_or_else(|| if tasking { "c11".into() } else { "c17".into() });
-        if tasking {
+        if sconstruct {
             if spec_found {
-                let (e, t) = spec.unwrap();
-                (entries, tool_dirs) = (e, t);
+                (entries, tool_dirs) = std::mem::take(&mut spec_result);
+                source = Some("scons dry run".into());
+            } else {
+                notes.extend(spec_note);
+            }
+        }
+        if source.is_none() && tasking {
+            if !sconstruct && spec_found {
+                (entries, tool_dirs) = std::mem::take(&mut spec_result);
                 source = Some(format!("dry run of {}", spec_mk.as_ref().unwrap()));
             } else {
                 for (_, mk) in &w.makefiles {
@@ -992,9 +1081,11 @@ fn main() {
                     }
                 }
             }
-        } else if let Some(raw) = from_cmake(&root, &proj_dir) {
-            raw_cdb = Some(raw);
-            source = Some("cmake".into());
+        } else if source.is_none() {
+            if let Some(raw) = from_cmake(&root, &proj_dir) {
+                raw_cdb = Some(raw);
+                source = Some("cmake".into());
+            }
         }
         if source.is_none() {
             entries = scan_entries(&root, &w, &std);
@@ -1051,6 +1142,9 @@ fn main() {
         if db_changed { "written" } else { "unchanged" },
         if cfg_changed { "updated" } else { "unchanged" },
     );
+    for note in &notes {
+        println!("  note   : {note}");
+    }
     if Path::new(&format!("{root}/.clangd")).exists() || Path::new(&format!("{root}/compile_commands.json")).exists() {
         println!("  note   : the project has its own .clangd or compile_commands.json; a project .clangd takes priority over the user config");
     }

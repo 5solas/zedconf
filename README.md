@@ -19,7 +19,8 @@ Zed 에디터에서 VS Code IntelliSense처럼 C 코드의 정의 이동(F12), �
 ```
 Zed에서 단축키 (task)
   └─ clangd-gen <프로젝트 루트>
-       1. 빌드 정보 찾기:  --log 빌드로그 → TASKING makefile 'amk -a -n' → CMake → 폴더 스캔
+       1. 빌드 정보 찾기:  --log 빌드로그 → SConstruct 'scons -n' (훅 사용) → TASKING makefile 'amk -a -n'
+                           → CMake → 폴더 스캔
        2. %LOCALAPPDATA%\Zed\clangd-gen\projects\<이름>-<해시>\compile_commands.json  (+ flags-*.rsp)
        3. %LOCALAPPDATA%\clangd\config.yaml 에 관리 블록 추가:
             If: PathMatch '<루트>/.*'  →  CompilationDatabase: <위 폴더>
@@ -38,7 +39,7 @@ clangd(Zed가 실행) → 전역 config.yaml을 읽고 외부 DB 사용 → 인�
    ```
    결과물 `rust\target\release\clangd-gen.exe`는 Windows 기본 DLL만 씁니다(MinGW DLL 불필요, 정적 링크).
    Visual Studio Build Tools가 있는 PC라면 그냥 `cargo build --release`.
-2. **복사**: `./install.ps1` → `%LOCALAPPDATA%\Zed\clangd-gen\bin\`에 exe, Python 스크립트, 호환 헤더를 복사하고
+2. **복사**: `./install.ps1` → `%LOCALAPPDATA%\Zed\clangd-gen\bin\`에 exe, Python 스크립트, 호환 헤더, SCons 훅을 복사하고
    붙여 넣을 Zed task 설정을 출력합니다(설정 파일을 직접 고치지는 않습니다).
 3. **Zed task 등록**: 명령 팔레트 `zed: open tasks` → 출력된 블록(또는 [config/zed/tasks.json](config/zed/tasks.json))을 추가.
 4. **단축키(선택)**: `zed: open keymap file` → [config/zed/keymap.json](config/zed/keymap.json) 내용 추가.
@@ -56,6 +57,7 @@ clangd(Zed가 실행) → 전역 config.yaml을 읽고 외부 DB 사용 → 인�
 
 ```text
 clangd-gen [ROOT] [--log BUILD_LOG] [--ctc TASKING_CTC_DIR] [--std STD]
+           [--scons SCONS_COMMAND] [--scons-args ARGS]
 clangd-gen [ROOT] --remove      # 이 프로젝트의 블록과 데이터 폴더 삭제
 clangd-gen --list               # 관리 중인 프로젝트 목록
 python python/clangd_gen.py ... # Python 버전, 인자 동일
@@ -64,6 +66,7 @@ python python/clangd_gen.py ... # Python 버전, 인자 동일
 | 상황 | 하는 일 |
 |---|---|
 | `--log build.log` | 로그 속 `cctc`/`ctc` 명령줄을 변환 (`cctc -v` 출력, IDE 빌드 콘솔 복사본 등) |
+| 루트에 `SConstruct` 있음 | `scons -n -Q --site-dir=<훅>`으로 실제 빌드 없이 모든 컴파일 명령을 받아 변환 (아래 "SCons 프로젝트") |
 | TASKING makefile 있음 (`cctc`를 언급하는 `makefile`) | `amk -a -n` (없으면 `make -B -n`)으로 실제 빌드 없이 명령만 받아 변환 |
 | `CMakeLists.txt` (TASKING 아님) | 외부 폴더에 CMake configure, 그 `compile_commands.json` 사용 |
 | 그 외 | 폴더 스캔: 모든 `.c`, `.h`가 있는 폴더와 그 상위 폴더를 `-I`로 |
@@ -72,11 +75,38 @@ TASKING 판단: TASKING makefile, 루트 또는 한 단계 아래의 `*.lsl`, �
 TASKING 설치 폴더(`ctc\include`)는 빌드 명령의 도구 경로 → `TASKING_CTC` 환경 변수 →
 `C:\Program Files*\TASKING\*\ctc` 순으로 찾고, 못 찾으면 `--ctc`로 지정합니다.
 
+## SCons 프로젝트 (Python 2.x SCons 포함)
+
+빌드 시스템이 SCons이고 바꿀 수 없어도 됩니다. 프로젝트의 SConstruct는 그대로 두고, **회사에서 쓰는 그 scons를**
+dry run(`-n`)으로 실행해 컴파일 명령을 얻습니다.
+
+```text
+clangd-gen <루트> --scons "C:/Python27/Scripts/scons.bat"          # scons가 PATH에 있으면 --scons 생략
+clangd-gen <루트> --scons "C:/Python27/python.exe C:/Python27/Scripts/scons.py" --scons-args "BUILD=debug"
+```
+
+- SCons 명령: `--scons` → 환경 변수 `CLANGD_GEN_SCONS` → PATH의 `scons`. 빌드 변수·타깃은 `--scons-args`.
+- clangd-gen 자체는 Python 3(또는 Rust exe)이고, SCons는 그 SCons의 Python(2.7이어도 됨)으로 따로 실행됩니다.
+- `--site-dir`로 끼워 넣는 훅 `shared/scons_site_init.py`(Python 2.7/3 겸용)가 하는 일:
+  - 모든 대상을 out-of-date로 취급합니다. 이미 빌드된 프로젝트에서도 모든 명령이 나옵니다.
+  - `CCCOMSTR = "Compiling $SOURCE"` 같은 짧은 표시 대신 실제 명령줄을 출력합니다.
+  - `${TEMPFILE(...)}`(긴 명령줄을 `-f@tmp` 파일로 넘기는 것)을 풀어서 플래그가 모두 보이게 합니다.
+  - `.sconsign.dblite`는 프로젝트 밖 임시 폴더로 보냅니다. SCons가 dry run에서도 빈 파일을 만들기 때문입니다.
+  - `.pyc`/`__pycache__`를 만들지 않습니다.
+  - 프로젝트 자신의 `site_scons`(사내 TASKING tool 등)는 평소처럼 불러옵니다.
+- 확인한 것: Python 2.7.18 + SCons 2.5.1/3.1.2(컨테이너), Python 3.8 + SCons 3.1.2, SCons 4.11(Windows).
+  빌드 전·빌드 후 모두 프로젝트 폴더가 바뀌지 않았습니다.
+- 한계:
+  - SConstruct 자체가 읽는 시점에 파일을 쓰는 코드(예: `vars.Save()`)는 막지 못합니다.
+  - `Configure()` 검사 결과가 캐시에 없으면 SCons가 dry run을 거부할 수 있습니다.
+  - Python 함수로 된 action은 명령줄이 없어 나오지 않습니다.
+  - SCons가 명령을 하나도 출력하지 않으면 `note :`를 보여 주고 폴더 스캔으로 넘어갑니다.
+
 ## 테스트와 벤치마크
 
 ```powershell
 cargo +stable-x86_64-pc-windows-gnu test --release --manifest-path rust/Cargo.toml   # 단위 테스트
-python tests/run_tests.py    # 두 구현의 결과 동일성, 프로젝트 폴더 무변경, clangd 진단 0개 (24개 항목)
+python tests/run_tests.py    # 두 구현의 결과 동일성, 프로젝트 폴더 무변경, clangd 진단 0개
 python tests/bench.py        # 속도 비교
 ```
 

@@ -72,6 +72,84 @@ def outputs(home, cfg):
     return {k: v.replace(h, b"<HOME>") for k, v in files.items()}
 
 
+def scons_programs():
+    """SCons commands to test: `scons` on PATH and every entry of
+    CLANGD_GEN_TEST_SCONS (';'-separated), e.g. an SCons 3.1.2 (last Python 2 release) venv."""
+    progs = []
+    if shutil.which("scons"):
+        progs.append("scons")
+    progs += [p for p in os.environ.get("CLANGD_GEN_TEST_SCONS", "").split(";") if p]
+    return progs
+
+
+def scons_label(prog):
+    r = subprocess.run(f'"{prog}" --version' if WINDOWS else [prog, "--version"], shell=WINDOWS,
+                       capture_output=True, text=True, errors="replace")
+    m = re.search(r"(?:SCons|engine): v?([0-9][0-9.]*[0-9])", r.stdout)
+    return "SCons " + (m.group(1).rstrip(".") if m else "?")
+
+
+def build_fake_cctc(ctc):
+    """Compile tests/fixtures/fake_tasking/src/fake_cctc.c to <ctc>/bin/cctc.exe so a real SCons
+    build can run before the dry run (then every target is up to date)."""
+    exe = Path(ctc) / "bin" / ("cctc.exe" if WINDOWS else "cctc")
+    if shutil.which("gcc"):
+        subprocess.run(["gcc", "-O2", "-o", str(exe), str(FIX / "fake_tasking" / "src" / "fake_cctc.c")], check=True)
+    os.environ["CLANGD_GEN_TEST_CTC"] = posix(exe)  # read by the fixture's site_scons tool
+    return exe.exists()
+
+
+def prepare_scons(tmp, ctc, prog, built):
+    """The SCons fixture, built for real first when the fake cctc exists."""
+    root = prepare("scons_tasking", tmp, ctc)
+    if built:
+        cmd = f'"{prog}" -Q' if WINDOWS else [prog, "-Q"]
+        r = subprocess.run(cmd, shell=WINDOWS, cwd=root, capture_output=True, text=True, errors="replace")
+        if r.returncode != 0 or not (root / "build").exists():
+            raise RuntimeError("real SCons build of the fixture failed:\n" + r.stdout + r.stderr)
+    return root
+
+
+def part_a_scons(tmp, ctc, built):
+    progs = scons_programs()
+    if not progs:
+        report("A scons: skipped (no scons; set CLANGD_GEN_TEST_SCONS)", [])
+    for n, prog in enumerate(progs):
+        label = scons_label(prog)
+        # never built (no .sconsign, no __pycache__ yet), then already built (all up to date)
+        for state in ["never built"] + (["already built"] if built else []):
+            work = Path(tmp) / f"scons{n}" / state.replace(" ", "-")
+            root = prepare_scons(work, ctc, prog, state == "already built")
+            before = snapshot(root)
+            outs = {}
+            for impl in IMPLS:
+                home, cfg = work / f"home-{impl}", work / f"cfg-{impl}.yaml"
+                code, out = run(impl, [str(root), "--scons", prog], home, cfg, cwd=root)
+                problems = [] if code == 0 and "source : scons dry run" in out and "entries: 3" in out else [out]
+                after = snapshot(root)
+                if after != before:
+                    problems.append("project folder changed: "
+                                    + ", ".join(sorted({x[0] for x in set(after) ^ set(before)})))
+                report(f"A scons [{label}, {state}] [{impl}]", problems)
+                outs[impl] = outputs(home, cfg)
+            report(f"A scons [{label}, {state}]: python and rust wrote identical files",
+                   [] if outs["python"] == outs["rust"] else [diff(outs["python"], outs["rust"])])
+            rsp = b"".join(v for k, v in outs["rust"].items() if k.endswith(".rsp"))
+            want = [b'"-DCLOCK_HZ=300000000"', b'"-D__CORE_TC162__"', b'"-std=c99"', b"/include\"\n"]
+            report(f"A scons [{label}, {state}]: flags from CTCFLAGS/CPPPATH/CPPDEFINES despite COMSTR and TEMPFILE",
+                   [f"missing {w.decode()}" for w in want if w not in rsp])
+    # SCons project, but the given scons command does not exist
+    root = prepare("scons_tasking", Path(tmp) / "scons-missing", ctc)
+    outs = {}
+    for impl in IMPLS:
+        home, cfg = Path(tmp) / "scons-missing" / f"home-{impl}", Path(tmp) / "scons-missing" / f"cfg-{impl}.yaml"
+        code, out = run(impl, [str(root), "--scons", "no-such-scons"], home, cfg, cwd=root)
+        ok = code == 0 and "note   : no-such-scons not found on PATH" in out and "source : folder scan" in out
+        report(f"A scons missing -> note + folder scan [{impl}]", [] if ok else [out])
+        outs[impl] = out.replace(posix(home), "<HOME>").replace(posix(cfg), "<CFG>")
+    report("A scons missing: identical output", [] if outs["python"] == outs["rust"] else [outs["python"], outs["rust"]])
+
+
 def prepare(name, tmp, ctc):
     """Copy a fixture to tmp/<name>/proj and fill in its templates."""
     root = Path(tmp) / name / "proj"
@@ -198,6 +276,9 @@ def part_b(tmp, ctc):
                      ("tasking+log", ["--log", "build.log"], ["src/main.c", "src/drv/timer.c", "include/board.h"])]
             if shutil.which("amk") or shutil.which("make"):
                 cases.append(("tasking", [], ["src/main.c", "src/drv/timer.c", "include/board.h"]))
+            if scons_programs():
+                cases.append(("scons_tasking", ["--scons", scons_programs()[0]],
+                              ["src/main.c", "src/drv/adc.c", "include/board.h"]))
             for name, extra, files in cases:
                 root = prepare(name, Path(tmp) / "b" / impl, ctc)
                 if name == "tasking+log":
@@ -226,8 +307,11 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         ctc = Path(tmp) / "fake_tasking" / "ctc"
         shutil.copytree(FIX / "fake_tasking", ctc.parent)
+        (ctc / "bin").mkdir(exist_ok=True)
+        built = build_fake_cctc(ctc)
         part_a(tmp, ctc)
         part_a_remove_list(tmp, ctc)
+        part_a_scons(tmp, ctc, built)
         part_b(tmp, ctc)
     failed = 0
     for name, problems in results:

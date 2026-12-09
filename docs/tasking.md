@@ -63,7 +63,12 @@ clang 자체의 freestanding 헤더(`stdint.h`, `stddef.h`, `stdarg.h`, `stdbool
 ## 6. 회사 PC에서 처음 확인할 것
 
 1. `ctc\bin`을 PATH에 추가(→ `amk` 사용). 없으면 GNU make로 시도하는데 Eclipse 생성 makefile에서 실패할 수 있음.
-2. `clangd-gen <프로젝트>` 출력의 `source :`가 `dry run of ...`이고 `entries`가 소스 파일 수와 비슷한지.
+   **SCons 프로젝트**는 makefile 대신 SCons dry run을 씁니다(README "SCons 프로젝트", design.md 6절).
+   빌드할 때 쓰는 scons(예: `C:/Python27/Scripts/scons.bat`)를 `--scons` 또는 `CLANGD_GEN_SCONS`로 지정하고,
+   평소 빌드에 넘기는 변수가 있으면 `--scons-args "BUILD=debug ..."`로 같이 넘기세요.
+   잘 안 되면 명령줄에서 `<scons> -n -Q --site-dir=%LOCALAPPDATA%/Zed/clangd-gen/scons-site`를 직접 실행해
+   `cctc ...` 줄이 나오는지 보세요(clangd-gen을 한 번 실행하면 그 폴더에 훅이 생김).
+2. `clangd-gen <프로젝트>` 출력의 `source :`가 `dry run of ...` 또는 `scons dry run`이고 `entries`가 소스 파일 수와 비슷한지.
 3. `tasking: yes, ctc ...`로 TASKING 폴더를 찾았는지(못 찾으면 `--ctc`).
 4. Zed에서 `.c` 파일 몇 개를 열어 에러 표시 확인. 남는 에러가 있으면 메시지를 보고 `tasking_clangd.h`에 추가.
 5. `amk -n`이 기대와 다르게 출력하면, IDE 빌드 콘솔 내용을 파일로 저장해서 `--log`로 넘기는 방법도 있음.

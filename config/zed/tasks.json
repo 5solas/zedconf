@@ -9,6 +9,9 @@
     "args": ["$ZED_WORKTREE_ROOT"],
     "reveal": "no_focus",
     "hide": "on_success"
+    // SCons projects: if `scons` on PATH is not the one the build uses, say which to run,
+    // e.g. the Python 2.7 install:  "env": { "CLANGD_GEN_SCONS": "C:/Python27/Scripts/scons.bat" }
+    // Build variables go in args:   "args": ["$ZED_WORKTREE_ROOT", "--scons-args", "BUILD=debug"]
   },
   {
     "label": "clangd-gen: forget this project",

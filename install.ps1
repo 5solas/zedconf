@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   Copies rust/target/release/clangd-gen.exe (build it first, see README),
-  python/clangd_gen.py and shared/tasking_clangd.h to
+  python/clangd_gen.py, shared/tasking_clangd.h and shared/scons_site_init.py to
   %LOCALAPPDATA%\Zed\clangd-gen\bin (or -Dest).
   It does not edit any Zed or clangd settings: it prints the tasks.json block
   for you to paste with "zed: open tasks".
@@ -28,6 +28,7 @@ if (Test-Path $exe) {
 }
 Copy-Item (Join-Path $repo 'python\clangd_gen.py') $Dest -Force
 Copy-Item (Join-Path $repo 'shared\tasking_clangd.h') $Dest -Force
+Copy-Item (Join-Path $repo 'shared\scons_site_init.py') $Dest -Force
 
 $bin = ($Dest -replace '\\', '/')
 Write-Host "Installed to $Dest"

@@ -23,6 +23,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 SKIP_DIRS = {"build", "out", "dist", "node_modules"}  # plus every name starting with "."
@@ -282,6 +283,44 @@ def entries_from_text(text, cwd, std):
     return entries, tool_dirs
 
 
+SCONSTRUCT_NAMES = ["SConstruct", "Sconstruct", "sconstruct", "SConstruct.py", "Sconstruct.py", "sconstruct.py"]
+
+
+def shared_file(name):
+    """A file from ../shared (repository) or next to this script (installed copy)."""
+    here = Path(__file__).resolve().parent
+    p = here / name
+    return p if p.exists() else here.parent / "shared" / name
+
+
+def has_sconstruct(root):
+    return any(os.path.isfile(f"{root}/{n}") for n in SCONSTRUCT_NAMES)
+
+
+def run_scons(root, home, scons_cmd, scons_args):
+    """`scons -n -Q --site-dir=<hook>`: SCons prints every compile command without
+    running it and without writing .sconsign (see shared/scons_site_init.py).
+    Returns (output text or None, note)."""
+    cmd = split_args(scons_cmd) or []
+    if not cmd:
+        return None, "SCons command is empty"
+    exe = cmd[0] if ("/" in cmd[0] or "\\" in cmd[0]) else shutil.which(cmd[0])
+    if not exe:
+        return None, f"{cmd[0]} not found on PATH (use --scons or CLANGD_GEN_SCONS)"
+    site = home + "/scons-site"
+    write_if_changed(site + "/site_init.py", shared_file("scons_site_init.py").read_bytes())
+    full = [exe, *cmd[1:], "-n", "-Q", "--site-dir=" + site, *(split_args(scons_args or "") or [])]
+    tmp = tempfile.mkdtemp(prefix="clangd-gen-scons-")
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", CLANGD_GEN_SCONSIGN=tmp + "/sconsign")
+    try:
+        r = subprocess.run(full, cwd=root, env=env, capture_output=True, encoding="utf-8", errors="replace")
+    except OSError:
+        return None, f"cannot run {cmd[0]}"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return r.stdout + "\n" + r.stderr, f"SCons dry run printed no cctc/ctc command (exit {r.returncode})"
+
+
 def run_dry_make(makefile):
     cwd = dirname(makefile)
     if shutil.which("amk"):
@@ -531,6 +570,9 @@ def main():
     ap.add_argument("--log", help="build log with cctc/ctc command lines")
     ap.add_argument("--ctc", help="TASKING ctc folder, e.g. C:/Program Files/TASKING/TriCore v6.3r1/ctc")
     ap.add_argument("--std", help="C standard when the build does not say (TASKING: c11, else c17)")
+    ap.add_argument("--scons", help='SCons command, e.g. "C:/Python27/Scripts/scons.bat" or '
+                    '"C:/Python27/python.exe C:/Python27/Scripts/scons.py" (default: $CLANGD_GEN_SCONS or scons)')
+    ap.add_argument("--scons-args", help='extra SCons arguments, e.g. "BUILD=debug"')
     ap.add_argument("--remove", action="store_true", help="forget this project")
     ap.add_argument("--list", action="store_true", help="list managed projects")
     opt = ap.parse_args()
@@ -564,25 +606,35 @@ def main():
     if not tasking and os.path.isfile(root + "/.cproject"):
         tasking = "tasking" in alower(read_lossy(root + "/.cproject"))
 
-    std = opt.std or ("c11" if tasking else "c17")
-    entries, tool_dirs, source, raw_cdb = {}, [], None, None
+    entries, tool_dirs, source, raw_cdb, notes = {}, [], None, None, []
     if opt.log:
         log = norm(opt.log, cwd)
         if not os.path.isfile(log):
             log = norm(opt.log, root)
-        entries, tool_dirs = entries_from_text(read_lossy(log), root, std)
+        entries, tool_dirs = entries_from_text(read_lossy(log), root, opt.std or "c11")
         source = f"build log {log}"
-    elif tasking:
-        for mk in makefiles:
-            text, mk_dir = run_dry_make(mk)
-            entries, tool_dirs = entries_from_text(text, mk_dir, std)
-            if entries:
-                source = f"dry run of {mk}"
-                break
-    else:
-        raw_cdb = from_cmake(root, proj_dir)
-        if raw_cdb is not None:
-            source = "cmake"
+    elif has_sconstruct(root):
+        scons_cmd = opt.scons or os.environ.get("CLANGD_GEN_SCONS") or "scons"
+        text, note = run_scons(root, home, scons_cmd, opt.scons_args)
+        if text is not None:
+            entries, tool_dirs = entries_from_text(text, root, opt.std or "c11")
+        if entries:
+            source, tasking = "scons dry run", True
+        else:
+            notes.append(note)
+    std = opt.std or ("c11" if tasking else "c17")
+    if source is None and not opt.log:
+        if tasking:
+            for mk in makefiles:
+                text, mk_dir = run_dry_make(mk)
+                entries, tool_dirs = entries_from_text(text, mk_dir, std)
+                if entries:
+                    source = f"dry run of {mk}"
+                    break
+        else:
+            raw_cdb = from_cmake(root, proj_dir)
+            if raw_cdb is not None:
+                source = "cmake"
     if source is None:
         entries, source = scan_entries(root, c_files, h_dirs, std), "folder scan"
 
@@ -594,11 +646,7 @@ def main():
 
     add, ctc = [], None
     if tasking:
-        here = Path(__file__).resolve().parent
-        header = here / "tasking_clangd.h"
-        if not header.exists():
-            header = here.parent / "shared" / "tasking_clangd.h"
-        write_if_changed(home + "/tasking_clangd.h", header.read_bytes())
+        write_if_changed(home + "/tasking_clangd.h", shared_file("tasking_clangd.h").read_bytes())
         add = ["--target=i686-unknown-none-elf", "-ffreestanding", "-fgnuc-version=0", "-ffixed-point",
                "-include", home + "/tasking_clangd.h", "-Wno-unknown-pragmas"]
         ctc = find_ctc_dir(opt.ctc, tool_dirs)
@@ -613,6 +661,8 @@ def main():
           f"  tasking: {('yes, ctc ' + ctc) if ctc else ('yes, ctc not found (use --ctc)' if tasking else 'no')}\n"
           f"  db     : {proj_dir}/compile_commands.json ({'written' if db_changed else 'unchanged'})\n"
           f"  config : {cfg} ({'updated' if cfg_changed else 'unchanged'})")
+    for note in notes:
+        print(f"  note   : {note}")
     if os.path.exists(root + "/.clangd") or os.path.exists(root + "/compile_commands.json"):
         print("  note   : the project has its own .clangd or compile_commands.json; "
               "a project .clangd takes priority over the user config")
