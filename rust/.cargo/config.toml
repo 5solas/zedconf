@@ -1,0 +1,5 @@
+# Windows GNU toolchain (MinGW): link the C runtime statically so clangd-gen.exe
+# runs on PCs without MinGW DLLs. Build with:
+#   cargo +stable-x86_64-pc-windows-gnu build --release
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "target-feature=+crt-static"]

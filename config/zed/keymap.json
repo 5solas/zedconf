@@ -1,0 +1,12 @@
+// Merge into the global Zed keymap: %APPDATA%\Zed\keymap.json
+// (command palette: "zed: open keymap file").
+// task_name must equal a "label" in tasks.json.
+// Not checked: whether ctrl-alt-c clashes with a built-in binding. Pick another key if it does not fire.
+[
+  {
+    "context": "Workspace",
+    "bindings": {
+      "ctrl-alt-c": ["task::Spawn", { "task_name": "clangd-gen: set up this project" }]
+    }
+  }
+]

@@ -1,0 +1,19 @@
+[package]
+name = "clangd-gen"
+version = "0.1.0"
+edition = "2021"
+description = "Set up clangd for a C project (TASKING aware) without writing into the project folder"
+publish = false
+
+# No dependencies on purpose: builds offline (company networks often block crates.io).
+
+[[bin]]
+name = "clangd-gen"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

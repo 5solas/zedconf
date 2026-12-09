@@ -1,0 +1,4 @@
++ "@CTC_WIN@\bin\ctc" --core=tc1.6.2 -Iinclude -Isrc -c11 "-DOUT_DIR=C:\out" -o cc1.src src\main.c
++ "@CTC_WIN@\bin\ctc" --core=tc1.6.2 -Iinclude -Isrc -c11 -o cc2.src src\drv\timer.c
++ "@CTC_WIN@\bin\astc" -o cc1.o cc1.src
++ "@CTC_WIN@\bin\ctc" --core=tc1.6.2 -Iinclude -Isrc -c11 -o cc3.src src\drv\adc.c

@@ -1,0 +1,6 @@
+# Stand-in for an Eclipse-generated TASKING makefile. tests/run_tests.py
+# replaces @CTC@ with the fake TASKING folder and saves it as Debug/makefile.
+CTC = "@CTC@/bin/cctc"
+all: src/main.o src/drv/timer.o src/drv/adc.o
+src/%.o: ../src/%.c
+	$(CTC) -cs --dep-file=$@.d --misrac-version=2004 -D__CPU__=tc37x "-f../Debug/inc.opt" --iso=99 --fp-model=3 -O0 -g -Ctc37x --core=tc1.6.2 -o $@ "$<"

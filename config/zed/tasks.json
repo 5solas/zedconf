@@ -1,0 +1,27 @@
+// Merge these entries into the global Zed tasks file: %APPDATA%\Zed\tasks.json
+// (command palette: "zed: open tasks"). install.ps1 prints this block with your real path.
+// Replace <USER> with your Windows user name if you copy it by hand.
+// Do not use %USERPROFILE% or %LOCALAPPDATA%: Zed tasks expand only $VAR, not %VAR%.
+[
+  {
+    "label": "clangd-gen: set up this project",
+    "command": "C:/Users/<USER>/AppData/Local/Zed/clangd-gen/bin/clangd-gen.exe",
+    "args": ["$ZED_WORKTREE_ROOT"],
+    "reveal": "no_focus",
+    "hide": "on_success"
+  },
+  {
+    "label": "clangd-gen: forget this project",
+    "command": "C:/Users/<USER>/AppData/Local/Zed/clangd-gen/bin/clangd-gen.exe",
+    "args": ["$ZED_WORKTREE_ROOT", "--remove"],
+    "reveal": "always"
+  },
+  {
+    // Same as the first task, with the Python implementation (needs python on PATH).
+    "label": "clangd-gen (python): set up this project",
+    "command": "python",
+    "args": ["C:/Users/<USER>/AppData/Local/Zed/clangd-gen/bin/clangd_gen.py", "$ZED_WORKTREE_ROOT"],
+    "reveal": "no_focus",
+    "hide": "on_success"
+  }
+]

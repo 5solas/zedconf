@@ -1,0 +1,101 @@
+# clangd-gen — Zed에서 C 코드 IntelliSense (TASKING 임베디드 지원)
+
+Zed 에디터에서 VS Code IntelliSense처럼 C 코드의 정의 이동(F12), 참조 찾기, 자동완성, 진단을
+쓰기 위한 도구입니다. Zed는 C 언어 서버로 **clangd**를 쓰는데, clangd가 프로젝트를 이해하려면
+"파일마다 어떤 옵션으로 컴파일되는지"(compile database)가 필요합니다. `clangd-gen`이 그것을 만들어 줍니다.
+
+- **프로젝트 폴더를 전혀 건드리지 않습니다.** 생성물은 모두 `%LOCALAPPDATA%\Zed\clangd-gen\`에
+  저장되고, clangd 전역 설정에 "이 폴더는 저 DB를 써라"는 블록만 추가됩니다. clangd 인덱스 캐시도 그쪽에 생깁니다.
+- **TASKING 컴파일러(TriCore/AURIX)** 프로젝트를 이해합니다. `cctc` 빌드 명령을 clang 옵션으로 바꾸고,
+  `__interrupt()`, `__far`, `__mfcr()` 같은 TASKING 전용 문법은 호환 헤더로 clangd에 알려 줍니다.
+- **구현이 두 가지**입니다. Rust(`rust/`, 병렬 처리·단일 exe)와 Python(`python/`, 설치 없이 실행).
+  둘은 바이트 단위로 같은 결과를 냅니다(테스트로 확인).
+
+> 처음 보는 사람/에이전트는 [AGENTS.md](AGENTS.md)부터 읽으세요. 설계는 [docs/design.md](docs/design.md),
+> TASKING 세부 사항은 [docs/tasking.md](docs/tasking.md), 조사 배경은 [docs/background.md](docs/background.md).
+
+## 동작 방식 요약
+
+```
+Zed에서 단축키 (task)
+  └─ clangd-gen <프로젝트 루트>
+       1. 빌드 정보 찾기:  --log 빌드로그 → TASKING makefile 'amk -a -n' → CMake → 폴더 스캔
+       2. %LOCALAPPDATA%\Zed\clangd-gen\projects\<이름>-<해시>\compile_commands.json  (+ flags-*.rsp)
+       3. %LOCALAPPDATA%\clangd\config.yaml 에 관리 블록 추가:
+            If: PathMatch '<루트>/.*'  →  CompilationDatabase: <위 폴더>
+            (TASKING이면 Add: --target=i686..., -include tasking_clangd.h, -idirafter <ctc>/include ...)
+clangd(Zed가 실행) → 전역 config.yaml을 읽고 외부 DB 사용 → 인덱스는 <위 폴더>\.cache\
+```
+
+## 설치 (Windows)
+
+필요한 것: Zed, clangd(Zed가 자동 설치하거나 PATH의 LLVM), 그리고 Rust 또는 Python 중 하나.
+
+1. **Rust 버전 빌드** (이 PC는 Visual Studio가 없어 MSVC 툴체인으로는 링크가 안 됩니다. GNU 툴체인 사용):
+   ```powershell
+   cd rust
+   cargo +stable-x86_64-pc-windows-gnu build --release
+   ```
+   결과물 `rust\target\release\clangd-gen.exe`는 Windows 기본 DLL만 씁니다(MinGW DLL 불필요, 정적 링크).
+   Visual Studio Build Tools가 있는 PC라면 그냥 `cargo build --release`.
+2. **복사**: `./install.ps1` → `%LOCALAPPDATA%\Zed\clangd-gen\bin\`에 exe, Python 스크립트, 호환 헤더를 복사하고
+   붙여 넣을 Zed task 설정을 출력합니다(설정 파일을 직접 고치지는 않습니다).
+3. **Zed task 등록**: 명령 팔레트 `zed: open tasks` → 출력된 블록(또는 [config/zed/tasks.json](config/zed/tasks.json))을 추가.
+4. **단축키(선택)**: `zed: open keymap file` → [config/zed/keymap.json](config/zed/keymap.json) 내용 추가.
+5. **PC용 C 코드도 편집한다면(선택)**: [config/clangd/config.yaml](config/clangd/config.yaml)의 내용을
+   `%LOCALAPPDATA%\clangd\config.yaml` 맨 위에 넣습니다. MinGW 헤더(`stdio.h`)를 찾게 해 줍니다.
+
+## 사용
+
+- C 프로젝트 폴더를 Zed로 열고, 파일 하나를 연 상태에서 단축키(예: `Ctrl+Alt+C`) 또는
+  `task: spawn` → `clangd-gen: set up this project`.
+- 처음 한 번은 명령 팔레트에서 `editor: restart language server`를 실행하면 바로 반영됩니다.
+- 빌드 구성이 바뀌면(파일/폴더 추가, include 경로 변경) 다시 실행하세요. 바뀐 것이 없으면 아무 파일도 다시 쓰지 않습니다.
+
+명령줄:
+
+```text
+clangd-gen [ROOT] [--log BUILD_LOG] [--ctc TASKING_CTC_DIR] [--std STD]
+clangd-gen [ROOT] --remove      # 이 프로젝트의 블록과 데이터 폴더 삭제
+clangd-gen --list               # 관리 중인 프로젝트 목록
+python python/clangd_gen.py ... # Python 버전, 인자 동일
+```
+
+| 상황 | 하는 일 |
+|---|---|
+| `--log build.log` | 로그 속 `cctc`/`ctc` 명령줄을 변환 (`cctc -v` 출력, IDE 빌드 콘솔 복사본 등) |
+| TASKING makefile 있음 (`cctc`를 언급하는 `makefile`) | `amk -a -n` (없으면 `make -B -n`)으로 실제 빌드 없이 명령만 받아 변환 |
+| `CMakeLists.txt` (TASKING 아님) | 외부 폴더에 CMake configure, 그 `compile_commands.json` 사용 |
+| 그 외 | 폴더 스캔: 모든 `.c`, `.h`가 있는 폴더와 그 상위 폴더를 `-I`로 |
+
+TASKING 판단: TASKING makefile, 루트 또는 한 단계 아래의 `*.lsl`, 또는 `.cproject`에 "tasking" 문자열.
+TASKING 설치 폴더(`ctc\include`)는 빌드 명령의 도구 경로 → `TASKING_CTC` 환경 변수 →
+`C:\Program Files*\TASKING\*\ctc` 순으로 찾고, 못 찾으면 `--ctc`로 지정합니다.
+
+## 테스트와 벤치마크
+
+```powershell
+cargo +stable-x86_64-pc-windows-gnu test --release --manifest-path rust/Cargo.toml   # 단위 테스트
+python tests/run_tests.py    # 두 구현의 결과 동일성, 프로젝트 폴더 무변경, clangd 진단 0개 (24개 항목)
+python tests/bench.py        # 속도 비교
+```
+
+`run_tests.py`의 B 단계는 clangd가 실제 전역 설정만 읽기 때문에 `%LOCALAPPDATA%\clangd\config.yaml`을
+잠시 바꿨다가 **끝나면(실패해도) 원래 내용으로 되돌립니다.**
+
+벤치마크 (Windows 11, 16 CPU, 파일 캐시가 데워진 상태, 3회 중 최고):
+
+| 시나리오 | Python | Rust | 배율 |
+|---|---|---|---|
+| 폴더 스캔: 파일 40,000개 / 폴더 2,000개 | 1.73초 | 0.083초 | 21배 |
+| 빌드 로그: 컴파일 명령 20,000줄 (`-f` 옵션 파일 사용) | 4.80초 | 0.71초 | 6.7배 |
+
+실제 TASKING 프로젝트에서는 `amk -n` 자체가 가장 오래 걸리고, Rust 버전은 그동안 폴더 탐색을 동시에 진행합니다.
+
+## 알려진 한계 (자세한 것은 AGENTS.md "검증 상태")
+
+- **실제 TASKING 설치/헤더, 실제 Eclipse·ADS makefile과 `amk`로는 아직 검증하지 않았습니다**(이 PC에 TASKING 없음, 가짜 TASKING 폴더와 GNU make로 테스트).
+- Zed GUI에서 task를 실행하는 부분은 문서 기준으로 구성했고 이 저장소의 자동 테스트 범위 밖입니다.
+- 프로젝트 안에 `.clangd` 파일이 있으면 그것이 전역 설정보다 우선합니다(도구가 알려 줌).
+- 빌드 출력에 한글 등 비ASCII 경로가 있고 그 출력이 CP949라면 경로가 깨질 수 있습니다(UTF-8로 읽음).
+- TriCore용 TASKING만 다룹니다. ARM/C166용 TASKING은 키워드가 달라 호환 헤더를 따로 만들어야 합니다.

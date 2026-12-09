@@ -1,0 +1,13 @@
+# Your own part of the global clangd config, for PC (non-embedded) C code on Windows
+# with MinGW gcc and no Visual Studio.
+# Location: %LOCALAPPDATA%\clangd\config.yaml (Linux/WSL: ~/.config/clangd/config.yaml - do NOT add this there).
+#
+# Why: the Windows LLVM build targets x86_64-pc-windows-msvc, so without Visual Studio
+# clangd reports "'stdio.h' file not found". This target makes clang use the MinGW headers.
+#
+# clangd-gen appends its per-project blocks below your text (between
+# "# >>> clangd-gen" and "# <<< clangd-gen" lines) and never changes your text.
+# Keep your own settings ABOVE those blocks. A TASKING block sets its own --target,
+# which wins over this one because it comes later (tested in tests/run_tests.py).
+CompileFlags:
+  Add: [--target=x86_64-w64-mingw32]
